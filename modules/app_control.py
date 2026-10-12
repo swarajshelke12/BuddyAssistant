@@ -8,6 +8,7 @@ import subprocess
 import time
 import threading
 import winreg
+import json
 
 # ── Critical process safety blacklist ───────────────────────
 CRITICAL_PROCESS_BLACKLIST = {
@@ -113,8 +114,31 @@ class AppController:
         thread.start()
 
     def _build_index(self):
-        """Build searchable app index — registry, Start Menu shortcuts, filesystem."""
+        """Build searchable app index — registry, Start Menu shortcuts, filesystem with caching."""
         start_time = time.time()
+        cache_dir = os.path.join(os.environ.get("LOCALAPPDATA", ""), "BuddyAgent")
+        cache_file = os.path.join(cache_dir, "app_index.json")
+
+        # Try to load cached index for instantaneous startup (< 0.2s)
+        try:
+            if os.path.exists(cache_file):
+                # Valid if newer than 3 days
+                if time.time() - os.path.getmtime(cache_file) < 3 * 86400:
+                    with open(cache_file, "r", encoding="utf-8") as f:
+                        cached_apps = json.load(f)
+                    if isinstance(cached_apps, dict) and len(cached_apps) > 10:
+                        # Ensure special apps are up to date
+                        for name, (path, display) in SPECIAL_APPS.items():
+                            cached_apps[name.lower()] = [path, display or name]
+                        self.apps = cached_apps
+                        self.index_built = True
+                        self.index_building = False
+                        elapsed = time.time() - start_time
+                        print(f"[INDEX] Loaded {len(self.apps)} apps from cache in {elapsed:.2f}s")
+                        return
+        except Exception as e:
+            print(f"[INDEX] Cache read error: {e}")
+
         print("[INDEX] Building app index...")
         idx = {}
 
@@ -194,6 +218,15 @@ class AppController:
         self.index_building = False
         elapsed = time.time() - start_time
         print(f"[INDEX] Done: {len(idx)} apps in {elapsed:.1f}s")
+
+        # Save to cache for instant startup next time
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(cache_file, "w", encoding="utf-8") as f:
+                json.dump(idx, f)
+            print(f"[INDEX] Saved cache to {cache_file}")
+        except Exception as e:
+            print(f"[INDEX] Failed to save cache: {e}")
 
     def _is_critical(self, name):
         """Check if a process name is in the critical blacklist."""
