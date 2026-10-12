@@ -289,12 +289,25 @@ def parse(text, context=None):
 
     parts = _split_compound(cleaned)
     commands = []
+    last_intent = None
+    action_verbs = {"open", "launch", "start", "run", "close", "quit", "exit", "shut", "search", "google", "find"}
+
     for part in parts:
-        cmd = _match_intent(part, context)
+        part_clean = part.strip()
+        first_word = part_clean.split()[0].lower() if part_clean else ""
+
+        # If bare target without explicit action verb and previous was close_app, inherit close_app
+        if last_intent == "close_app" and first_word not in action_verbs:
+            target = re.sub(r'^(the|a|an)\s+', '', part_clean, flags=re.IGNORECASE)
+            cmd = Command(intent="close_app", target=target)
+        else:
+            cmd = _match_intent(part_clean, context)
+
         if cmd:
             if not commands or commands[-1].intent != cmd.intent or \
                commands[-1].target != cmd.target:
                 commands.append(cmd)
+            last_intent = cmd.intent
 
     return commands
 
