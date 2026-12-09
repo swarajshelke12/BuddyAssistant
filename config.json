@@ -1,7 +1,7 @@
 {
   "version": "1.2.1",
   "name": "Buddy Agent — Voice-Controlled Laptop Operator",
-  "description": "Voice-activated assistant for opening/closing apps, folders, and browser control. Wake word: 'Hey Buddy'. Strict permission boundary. 8-second session window after wake word.",
+  "description": "Voice-activated assistant for opening/closing apps, folders, and browser control. Wake word: 'Hey Buddy'. Strict permission boundary. 60-second session window after wake word.",
   "author": "Swaraj Shelke",
   "entry_point": "buddy_assistant.py",
   "requirements": [
@@ -9,9 +9,7 @@
     "pyttsx3>=2.99",
     "pyaudio>=0.2.14",
     "pyautogui>=0.9.54",
-    "pyperclip>=1.8.2",
-    "psutil>=5.9.0",
-    "pywin32>=306"
+    "pyperclip>=1.8.2"
   ],
   "commands": {
     "open_app": "Open an application (e.g., 'Open Chrome', 'Start VS Code')",

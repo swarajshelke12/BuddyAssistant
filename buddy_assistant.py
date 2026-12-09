@@ -7,9 +7,10 @@ PERMISSIONS (strict):
   - Open common folders (Desktop, Downloads, Documents, Pictures, Music, Videos)
 NO access to: files, system settings, keyboard automation, window management,
               volume, brightness, screenshots, shutdown, or any destructive operations.
+Keyboard automation is used only for browser shortcuts.
 """
 
-import os, time, re, random
+import time, re, random
 import speech_recognition as sr
 import pyttsx3
 
@@ -59,12 +60,6 @@ RESPONSES = {
         "Hey! What do you need?",
         "Right here. Go ahead.",
         "Listening!",
-    ],
-    "wake_with_command": [
-        "On it!",
-        "Got it, let me handle that.",
-        "Sure thing!",
-        "Right away.",
     ],
     "multi_done": [
         "All taken care of!",
@@ -265,7 +260,6 @@ class BuddyAgent:
         """Listen once, return text or None."""
         try:
             with self.mic as source:
-                self.rec.adjust_for_ambient_noise(source, duration=0.5)
                 audio = self.rec.listen(source, timeout=2.0, phrase_time_limit=10.0)
         except sr.WaitTimeoutError:
             return None
@@ -325,53 +319,35 @@ class BuddyAgent:
             else:
                 return False, "I'm not sure what to close. Please specify."
 
-        # Browser
-        if intent == "browser_search":
-            ok, raw_msg = browser_control.search(target)
-        elif intent == "browser_new_tab":
-            ok, raw_msg = browser_control.new_tab()
-        elif intent == "browser_close_tab":
-            ok, raw_msg = browser_control.close_tab()
-        elif intent == "browser_next_tab":
-            ok, raw_msg = browser_control.next_tab()
-        elif intent == "browser_prev_tab":
-            ok, raw_msg = browser_control.prev_tab()
-        elif intent == "browser_navigate":
-            ok, raw_msg = browser_control.navigate(target)
-        elif intent == "browser_back":
-            ok, raw_msg = browser_control.go_back()
-        elif intent == "browser_forward":
-            ok, raw_msg = browser_control.go_forward()
-        elif intent == "browser_refresh":
-            ok, raw_msg = browser_control.refresh()
-        elif intent == "browser_incognito":
-            ok, raw_msg = browser_control.open_incognito()
-        elif intent == "browser_zoom_in":
-            ok, raw_msg = browser_control.zoom_in()
-        elif intent == "browser_zoom_out":
-            ok, raw_msg = browser_control.zoom_out()
-        elif intent == "browser_find":
-            ok, raw_msg = browser_control.find_on_page(target)
-        elif intent == "browser_bookmark":
-            ok, raw_msg = browser_control.bookmark()
-        elif intent == "browser_history":
-            ok, raw_msg = browser_control.open_history()
-        elif intent == "browser_downloads":
-            ok, raw_msg = browser_control.open_downloads()
-        elif intent == "browser_scroll_down":
-            ok, raw_msg = browser_control.scroll_down()
-        elif intent == "browser_scroll_up":
-            ok, raw_msg = browser_control.scroll_up()
+        # Dispatch table for intents
+        dispatch = {
+            "browser_search": lambda: browser_control.search(target),
+            "browser_new_tab": browser_control.new_tab,
+            "browser_close_tab": browser_control.close_tab,
+            "browser_next_tab": browser_control.next_tab,
+            "browser_prev_tab": browser_control.prev_tab,
+            "browser_navigate": lambda: browser_control.navigate(target),
+            "browser_back": browser_control.go_back,
+            "browser_forward": browser_control.go_forward,
+            "browser_refresh": browser_control.refresh,
+            "browser_incognito": browser_control.open_incognito,
+            "browser_zoom_in": browser_control.zoom_in,
+            "browser_zoom_out": browser_control.zoom_out,
+            "browser_find": lambda: browser_control.find_on_page(target),
+            "browser_bookmark": browser_control.bookmark,
+            "browser_history": browser_control.open_history,
+            "browser_downloads": browser_control.open_downloads,
+            "browser_scroll_down": browser_control.scroll_down,
+            "browser_scroll_up": browser_control.scroll_up,
+            "file_open": lambda: file_control.open_folder(target),
+        }
 
-        # Folders
-        elif intent == "file_open":
-            ok, raw_msg = file_control.open_folder(target)
+        if intent in dispatch:
+            ok, raw_msg = dispatch[intent]()
         elif intent == "file_search":
             ok, raw_msg = file_control.search_files(target)
             # Search results are already descriptive — use them directly
             return ok, raw_msg
-
-        # Apps
         elif intent == "close_app":
             ok, raw_msg = self.app_ctrl.close_app(target)
             if ok and target:
@@ -382,8 +358,6 @@ class BuddyAgent:
             if ok and target:
                 self.context["last_opened"].append(target)
                 self.context["last_opened"] = self.context["last_opened"][-5:]
-
-        # Unknown → DENIED
         else:
             return False, random.choice(RESPONSES["denied"])
 
@@ -419,9 +393,21 @@ class BuddyAgent:
         +---------------------------------------------------------------+
         """)
 
+        # Calibrate ambient noise once at startup
+        try:
+            with self.mic as source:
+                self.rec.adjust_for_ambient_noise(source, duration=0.5)
+        except Exception as e:
+            print(f"[AUDIO] Ambient noise calibration skipped: {e}")
+
         print("\nListening for wake word...\n")
 
         while self.running:
+            if self.in_session and (time.time() - self.session_start > SESSION_TIMEOUT):
+                self.in_session = False
+                print("[SESSION] Timed out")
+                self.speak(random.choice(RESPONSES["session_timeout"]))
+
             txt = self.listen()
             if not txt:
                 time.sleep(0.1)

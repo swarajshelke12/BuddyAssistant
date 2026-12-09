@@ -299,7 +299,7 @@ class AppController:
         if tl in WEBSITE_SHORTCUTS:
             url = WEBSITE_SHORTCUTS[tl]
             try:
-                subprocess.Popen(["start", url], shell=True)
+                os.startfile(url)
                 return True, f"Opening {t}"
             except Exception as e:
                 return False, f"Couldn't open {t}: {e}"
@@ -309,7 +309,7 @@ class AppController:
            tl.startswith(("http://", "https://", "www.")):
             url = tl if tl.startswith(("http://", "https://")) else "https://" + tl
             try:
-                subprocess.Popen(["start", url], shell=True)
+                os.startfile(url)
                 return True, f"Opening {t}"
             except Exception as e:
                 return False, f"Couldn't open {t}: {e}"
@@ -319,14 +319,14 @@ class AppController:
             path, display = SPECIAL_APPS[tl]
             try:
                 if path.startswith("ms-"):
-                    subprocess.Popen(["start", path], shell=True)
+                    os.startfile(path)
                 else:
                     subprocess.Popen([path])
                 return True, f"Opening {display or t}"
             except FileNotFoundError:
-                # Try via shell
+                # Try via OS shell association
                 try:
-                    subprocess.Popen(["start", "", path], shell=True)
+                    os.startfile(path)
                     return True, f"Opening {display or t}"
                 except Exception as e:
                     return False, f"Couldn't open {display or t}: {e}"
@@ -342,7 +342,7 @@ class AppController:
                 elif os.path.isfile(path):
                     subprocess.Popen([path])
                 else:
-                    subprocess.Popen(["start", "", path], shell=True)
+                    os.startfile(path)
                 return True, f"Opening {disp or t}"
             except Exception as e:
                 return False, f"Couldn't open {disp or t}: {e}"
@@ -371,6 +371,8 @@ class AppController:
             exe = SPECIAL_APPS[t][0]
             if exe and not exe.startswith("ms-"):
                 proc = os.path.basename(exe)
+        elif t in self.apps and not self._is_critical(t):
+            proc = os.path.basename(self.apps[t][0])
         else:
             for name, (path, disp) in self.apps.items():
                 if self._is_critical(name):
@@ -405,53 +407,14 @@ class AppController:
                 return True, f"Closed {target}"
 
             # Window title fallback
-            subprocess.run(
+            r3 = subprocess.run(
                 ["taskkill", "/f", "/fi", f"WINDOWTITLE eq *{target}*"],
                 capture_output=True, text=True, timeout=5
             )
-            return True, f"Closed {target}"
+            if r3.returncode == 0 or "SUCCESS" in r3.stdout.upper():
+                return True, f"Closed {target}"
+            return False, f"Couldn't find {target} running"
         except subprocess.TimeoutExpired:
             return False, "That's taking too long. Try again?"
         except Exception as e:
             return False, f"Couldn't close {target}: {e}"
-
-    def switch_to_app(self, target):
-        """Bring a running app to the foreground."""
-        if not target:
-            return False, "Not sure which app to switch to."
-
-        t = target.strip().lower()
-        print(f"[ACTION] Switch to: '{t}'")
-
-        try:
-            import pygetwindow as gw
-            windows = gw.getAllWindows()
-            for w in windows:
-                if w.title and t in w.title.lower():
-                    try:
-                        if w.isMinimized:
-                            w.restore()
-                        w.activate()
-                        return True, f"Switched to {w.title}"
-                    except Exception:
-                        pass
-
-            # Try matching by app name in SPECIAL_APPS
-            if t in SPECIAL_APPS:
-                display = SPECIAL_APPS[t][1]
-                for w in windows:
-                    if w.title and display and display.lower() in w.title.lower():
-                        try:
-                            if w.isMinimized:
-                                w.restore()
-                            w.activate()
-                            return True, f"Switched to {w.title}"
-                        except Exception:
-                            pass
-        except ImportError:
-            pass
-        except Exception as e:
-            print(f"[WARN] switch_to_app error: {e}")
-
-        # Fallback: just try to open it (will bring existing instance to front for most apps)
-        return self.open_app(target)

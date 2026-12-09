@@ -6,7 +6,7 @@ No system control, no keyboard, no window management, no media, no file access.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional
 
 
@@ -15,7 +15,6 @@ class Command:
     """A parsed voice command."""
     intent: str           # e.g., "open_app", "browser_search"
     target: str = ""      # e.g., "chrome", "youtube"
-    params: dict = field(default_factory=dict)
 
 
 # ── Intent Patterns (priority order — first match wins) ─────
@@ -31,6 +30,14 @@ INTENT_PATTERNS = [
     ("greeting", [
         r"^(hey|hi|hello|what's up|how are you|good morning|good afternoon|good evening|good night)$",
     ], ["hey", "hi", "hello", "what's up"]),
+
+    # ── FILE SEARCH (before browser_search so file queries aren't hijacked) ──
+    ("file_search", [
+        r"(?:search|look|find|locate)\s+(?:for\s+)?(?:a\s+)?file\s+(?:called\s+|named\s+)?(.+?)(?:\s+(?:in|on|from)\s+(?:my\s+)?(?:files|folders|computer))?$",
+        r"(?:search|look|find|locate)\s+(?:for\s+)?(?:a\s+)?(?:file\s+)?(?:called|named)\s+(.+?)(?:\s+(?:in|on|from)\s+(?:my\s+)?(?:files|folders|computer))?$",
+        r"(?:search|look|find|locate)\s+(?:for\s+)?(.+?)\s+(?:in|on|from)\s+(?:my\s+)?(?:files|folders|computer)$",
+        r"(?:do\s+i\s+have|is\s+there)\s+(?:a\s+)?(?:file\s+)?(?:called\s+|named\s+)?(.+?)(?:\s+(?:on|in)\s+(?:my\s+)?(?:computer|laptop|pc))?$",
+    ], []),
 
     # ── BROWSER: SEARCH ──────────────────────────────────────
     ("browser_search", [
@@ -125,12 +132,6 @@ INTENT_PATTERNS = [
         r"(?:open|show|go\s+to)\s+(?:my\s+)?(?:the\s+)?(desktop|downloads?|documents?|pictures?|photos?|music|videos?|home|user)\s*(?:folder|directory)?",
     ], []),
 
-    ("file_search", [
-        r"(?:search|look|find|locate)\s+(?:for\s+)?(?:a\s+)?(?:file\s+)?(?:called\s+|named\s+)?(.+?)(?:\s+(?:in|on|from)\s+(?:my\s+)?(?:files|folders|computer))?$",
-        r"(?:do\s+i\s+have|is\s+there)\s+(?:a\s+)?(?:file\s+)?(?:called\s+|named\s+)?(.+?)(?:\s+(?:on|in)\s+(?:my\s+)?(?:computer|laptop|pc))?$",
-    ], []),
-
-
     # ── APP CONTROL ──────────────────────────────────────────
     ("close_app", [
         r"close\s+(.+)",
@@ -141,7 +142,6 @@ INTENT_PATTERNS = [
 
     ("open_app", [
         r"(?:open|launch|start|run)\s+(.+)",
-        r"(.+)",  # Catch-all: assume "open <target>"
     ], []),
 ]
 
@@ -178,7 +178,7 @@ def _clean_text(text):
         "hey buddy", "buddy", "hey hermes", "hey jarvis",
     ]
     for filler in fillers:
-        text = text.replace(filler, " ")
+        text = re.sub(r'\b' + re.escape(filler) + r'\b', ' ', text)
 
     text = re.sub(r'\s+', ' ', text).strip()
     return text
@@ -202,6 +202,15 @@ def _split_compound(text):
         r'\s+and\s+',             # plain "and" (last, as it's most common)
     ]
     
+    # Only split when the next chunk begins with an action verb / command starter
+    _ACTION_STARTERS = (
+        r"open|close|quit|exit|shut|launch|start|run|search|look|find|locate|"
+        r"google|bing|go|navigate|visit|refresh|reload|back|forward|next|previous|"
+        r"switch|scroll|zoom|bookmark|save|copy|paste|mute|unmute|pin|unpin|"
+        r"duplicate|reopen|restore|new|create|show|do|is|what|who|where|when|why|how"
+    )
+    split_guard = rf"(?=(?:{_ACTION_STARTERS})\b)"
+
     # Apply each separator recursively
     final_parts = []
     for part in parts:
@@ -210,8 +219,8 @@ def _split_compound(text):
         for sep_pattern in separators:
             new_split_parts = []
             for p in split_parts:
-                # Split on this separator
-                sub_parts = re.split(sep_pattern, p, flags=re.IGNORECASE)
+                # Split on this separator only if followed by an action verb
+                sub_parts = re.split(sep_pattern + split_guard, p, flags=re.IGNORECASE)
                 if len(sub_parts) > 1:
                     # Actually split, add all non-empty parts
                     for sub in sub_parts:
@@ -246,14 +255,11 @@ def _match_intent(text, context=None):
             if m:
                 groups = m.groups()
                 target = groups[0].strip() if groups else ""
-                params = {}
-                if len(groups) > 1 and groups[1]:
-                    params["location"] = groups[1].strip()
 
                 target = re.sub(r'^(the|a|an)\s+', '', target)
                 target = re.sub(r'\s+(the|a|an)$', '', target)
 
-                return Command(intent=intent, target=target, params=params)
+                return Command(intent=intent, target=target)
 
     return None
 
@@ -340,6 +346,13 @@ def test_parser():
         ("scroll down", ["browser_scroll_down"]),
         ("zoom in", ["browser_zoom_in"]),
         ("bookmark this page", ["browser_bookmark"]),
+        # Safety & edge-case tests
+        ("delete my files", []),
+        ("take a screenshot", []),
+        ("set volume to fifty", []),
+        ("find a file called budget", ["file_search"]),
+        ("search for resume in my files", ["file_search"]),
+        ("search for rock and roll music", ["browser_search"]),
     ]
 
     passed = 0
